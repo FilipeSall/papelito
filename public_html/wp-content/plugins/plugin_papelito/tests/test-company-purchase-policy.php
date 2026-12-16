@@ -32,7 +32,17 @@ function papelito_company_get( int $company_id ): ?array { global $papelito_comp
 function papelito_company_member_get( int $company_id, int $user_id ): ?array { global $papelito_members; return $papelito_members[ $user_id ] ?? null; }
 function is_email( string $email ): bool { return false !== strpos( $email, '@' ); }
 function current_time( string $type, bool $gmt = false ): string { return '2026-07-24 00:00:00'; }
-function get_user_meta() { return ''; }
+/**
+ * Usermeta privado em memoria, com a mesma forma de retorno do WordPress.
+ *
+ * @param int $user_id Conta consultada.
+ * @param string $key Chave da meta.
+ * @param bool $single Devolve o valor sem a lista externa.
+ */
+function get_user_meta( int $user_id, string $key = '', bool $single = false ): mixed {
+	$value = $GLOBALS['policy_user_meta'][ $user_id ][ $key ] ?? '';
+	return $single ? $value : array( $value );
+}
 function update_user_meta() { return true; }
 function delete_user_meta() { return true; }
 function get_user_by() { return null; }
@@ -43,7 +53,7 @@ class Papelito_Test_WPDB {
 }
 $wpdb = new Papelito_Test_WPDB();
 
-require __DIR__ . '/../includes/company_services.php';
+require_once __DIR__ . '/../includes/company_services.php';
 
 $papelito_users = array(
 	1 => new WP_User( 1, array( 'administrator' ), array( 'manage_options' => true ) ),
@@ -113,5 +123,67 @@ policy_assert_same( 'missing CPF does not send existing company to onboarding', 
 $viewer = papelito_company_purchase_capability( 5, policy_context() );
 policy_assert_same( 'viewer is blocked', false, $viewer['canPurchase'] );
 policy_assert_same( 'viewer has stable reason', 'role_cannot_purchase', $viewer['purchaseBlockReason'] );
+
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'] = array(
+	'company_id'  => 10,
+	'approved_at' => '2026-12-16 15:00:00',
+	'reason'      => 'Excecao administrativa autorizada para o comprador do evento.',
+);
+$exempt = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'administrative CPF exemption allows its buyer to purchase', true, $exempt['canPurchase'] );
+$exempt_context = papelito_company_context_with_purchase_capability( 4, array_merge( $invited_context, array( 'membershipStatus' => 'active' ) ) );
+policy_assert_same( 'exempt buyer is not sent to CPF completion', false, $exempt_context['requiresCustomerCpf'] );
+policy_assert_same( 'exemption does not pretend a CPF was verified', 'incomplete', $exempt_context['identityStatus'] );
+
+$other_buyer = papelito_company_purchase_capability( 3, $invited_context );
+policy_assert_same( 'exemption does not affect another buyer', 'identity_incomplete', $other_buyer['purchaseBlockReason'] );
+
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption']['company_id'] = 11;
+$other_company = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'exemption does not apply to another company', 'identity_incomplete', $other_company['purchaseBlockReason'] );
+
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption']['company_id'] = 10;
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption']['revoked_at'] = '2026-12-17 15:00:00';
+
+$revoked = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'revoked exemption restores the CPF requirement', 'identity_incomplete', $revoked['purchaseBlockReason'] );
+unset( $GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption']['revoked_at'] );
+
+$approved_exemption = $GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'];
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'] = serialize( $approved_exemption );
+$string_exemption = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'string metadata from profile updates cannot grant an exemption', 'identity_incomplete', $string_exemption['purchaseBlockReason'] );
+
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'] = $approved_exemption;
+
+foreach ( array( 'rejected', 'suspended' ) as $identity_status ) {
+	$denied_identity = papelito_company_purchase_capability( 4, array_merge( $invited_context, array( 'identityStatus' => $identity_status ) ) );
+	policy_assert_same( 'exemption cannot override ' . $identity_status . ' identity', 'identity_rejected', $denied_identity['purchaseBlockReason'] );
+}
+$papelito_company['company_status'] = 'suspended';
+
+$suspended_company = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'exemption cannot override company suspension', 'company_suspended', $suspended_company['purchaseBlockReason'] );
+
+$papelito_company['company_status'] = 'active';
+
+$papelito_members[4]['member_status'] = 'pending_company_approval';
+
+$pending_member = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'exemption still requires an active membership', 'membership_pending', $pending_member['purchaseBlockReason'] );
+
+$papelito_members[4]['member_status'] = 'active';
+
+$papelito_company['billing_email_verified_at'] = null;
+
+$unverified_email = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'exemption still requires confirmed billing email', 'billing_email_unverified', $unverified_email['purchaseBlockReason'] );
+
+$papelito_company['billing_email_verified_at'] = '2026-07-24 00:00:00';
+
+$papelito_company['fiscal_number'] = '';
+
+$incomplete_address = papelito_company_purchase_capability( 4, $invited_context );
+policy_assert_same( 'exemption still requires complete fiscal address', 'fiscal_address_incomplete', $incomplete_address['purchaseBlockReason'] );
 
 exit( $failures > 0 ? 1 : 0 );

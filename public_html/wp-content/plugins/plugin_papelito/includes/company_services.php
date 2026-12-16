@@ -781,7 +781,8 @@ function papelito_company_context_with_purchase_capability( int $user_id, array 
 	$context['requiresCustomerCpf'] = in_array( (string) $capability['userContextType'], array( 'customer', 'hybrid' ), true )
 		&& ! empty( $context['companyId'] )
 		&& 'active' === (string) ( $context['membershipStatus'] ?? '' )
-		&& 'verified' !== (string) ( $context['identityStatus'] ?? 'incomplete' );
+		&& 'verified' !== (string) ( $context['identityStatus'] ?? 'incomplete' )
+		&& ! papelito_company_customer_cpf_is_exempt( $user_id, (int) $context['companyId'] );
 	if ( function_exists( 'papelito_account_status_context' ) ) {
 		$context = array_merge( $context, papelito_account_status_context( $user_id ) );
 	}
@@ -881,6 +882,24 @@ function papelito_can_purchase( int $user_id, ?array $context = null ): bool {
 	return ! empty( papelito_company_purchase_capability( $user_id, $context )['canPurchase'] );
 }
 
+/**
+ * Dispensa administrativa de CPF, restrita ao usuario e a uma unica empresa.
+ * A decisao fica em usermeta privado, com data e motivo; nao confirma uma identidade
+ * nem substitui aprovacao da empresa, vinculo ativo ou os demais gates de compra.
+ *
+ * @param int $user_id Usuario ao qual a dispensa foi concedida.
+ * @param int $company_id Empresa em que a dispensa pode ser usada.
+ */
+function papelito_company_customer_cpf_is_exempt( int $user_id, int $company_id ): bool {
+	$exemption = get_user_meta( $user_id, 'papelito_customer_cpf_exemption', true );
+	return $company_id > 0
+		&& is_array( $exemption )
+		&& (int) ( $exemption['company_id'] ?? 0 ) === $company_id
+		&& ! empty( $exemption['approved_at'] )
+		&& ! empty( $exemption['reason'] )
+		&& empty( $exemption['revoked_at'] );
+}
+
 function papelito_company_purchase_capability( int $user_id, ?array $context = null ): array {
 	$user = get_userdata( $user_id );
 	if ( ! $user instanceof WP_User ) {
@@ -950,7 +969,7 @@ function papelito_company_purchase_capability( int $user_id, ?array $context = n
 	if ( in_array( $identity_status, array( 'rejected', 'suspended' ), true ) ) {
 		return papelito_company_purchase_capability_result( $base, false, 'blocked', 'identity_rejected', $company, $membership );
 	}
-	if ( 'verified' !== $identity_status ) {
+	if ( 'verified' !== $identity_status && ! papelito_company_customer_cpf_is_exempt( $user_id, (int) $company['id'] ) ) {
 		return papelito_company_purchase_capability_result( $base, false, 'blocked', 'identity_incomplete', $company, $membership );
 	}
 	if ( ! in_array( (string) $membership['member_role'], papelito_company_purchasing_roles(), true ) ) {
