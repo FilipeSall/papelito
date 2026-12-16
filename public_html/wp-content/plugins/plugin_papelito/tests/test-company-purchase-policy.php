@@ -150,7 +150,9 @@ policy_assert_same( 'revoked exemption restores the CPF requirement', 'identity_
 unset( $GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption']['revoked_at'] );
 
 $approved_exemption = $GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'];
-$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'] = serialize( $approved_exemption );
+
+$GLOBALS['policy_user_meta'][4]['papelito_customer_cpf_exemption'] = 'a:3:{s:10:"company_id";i:10;s:11:"approved_at";s:19:"2026-12-16 15:00:00";s:6:"reason";s:5:"admin";}';
+
 $string_exemption = papelito_company_purchase_capability( 4, $invited_context );
 policy_assert_same( 'string metadata from profile updates cannot grant an exemption', 'identity_incomplete', $string_exemption['purchaseBlockReason'] );
 
